@@ -7,7 +7,7 @@ usage() {
 Usage: bash scripts/install-omarchy.sh [--install-deps] [--help]
 
 Builds and tests this checkout, then installs ~/.local/bin/cliamp,
-~/.local/bin/cliamp-custom, and a user desktop launcher. Previous files are
+~/.local/bin/cliamp-custom, a user desktop launcher and its icon. Previous files are
 backed up. Shell and Hyprland settings are left for the instructions in
 docs/omarchy.md, so existing custom bindings can be preserved.
 
@@ -60,7 +60,8 @@ version=v2.0.1+search-history.youtube-cleanup.playlist-streams.background
 bin_dir="$HOME/.local/bin"
 data_dir="${XDG_DATA_HOME:-$HOME/.local/share}"
 state_dir="${XDG_STATE_HOME:-$HOME/.local/state}"
-mkdir -p "$bin_dir" "$data_dir/applications" "$state_dir"
+icon_dir="$data_dir/icons/hicolor/scalable/apps"
+mkdir -p "$bin_dir" "$data_dir/applications" "$icon_dir" "$state_dir"
 backup=$(mktemp -d "$state_dir/cliamp-custom-install.XXXXXXXX")
 backup_file() {
   local target=$1 name=$2
@@ -81,7 +82,10 @@ atomic_install() {
 backup_file "$bin_dir/cliamp" cliamp
 backup_file "$bin_dir/cliamp-custom" cliamp-custom
 backup_file "$data_dir/applications/cliamp.desktop" cliamp.desktop
+backup_file "$icon_dir/cliamp-custom.svg" cliamp-custom.svg
 atomic_install "$build_dir/cliamp" "$bin_dir/cliamp" 755
+# Own icon name: the Omarchy theme's cliamp icon is left untouched.
+atomic_install "$root/cliamp-custom.svg" "$icon_dir/cliamp-custom.svg" 644
 
 cat > "$build_dir/cliamp-custom" <<'EOF'
 #!/usr/bin/env bash
@@ -96,7 +100,7 @@ Name=CLIamp Custom
 GenericName=Music Player
 Comment=Terminal music player with YouTube downloads and track organization
 Exec=sh -c "exec ~/.local/bin/cliamp"
-Icon=audio-x-generic
+Icon=cliamp-custom
 Terminal=true
 Type=Application
 Categories=Audio;Music;Player;AudioVideo;ConsoleOnly;

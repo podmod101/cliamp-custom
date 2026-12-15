@@ -28,7 +28,8 @@ Normal checks use local fixtures; they do not call YouTube or Shazam.
 
 The script runs `make check`, builds this checkout, backs up any replaced
 files under `${XDG_STATE_HOME:-~/.local/state}/cliamp-custom-install.*`, and
-installs the executable, a `cliamp-custom` wrapper, and a user desktop entry.
+installs the executable, a `cliamp-custom` wrapper, a user desktop entry, and
+its `cliamp-custom` icon (`cliamp-custom.svg`, under the user hicolor theme).
 It leaves the system CLIamp package intact. Choose **CLIamp Custom** in the
 application launcher. The version is `v2.0.1+search-history.youtube-cleanup.playlist-streams.background`.
 
