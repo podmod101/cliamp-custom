@@ -1,10 +1,9 @@
-"""Use only a loopback text backend already configured in OpenClaw."""
+"""Stateless text inference against the independent loopback model service."""
 import json
 import os
 from pathlib import Path
 import urllib.parse
-import tempfile
-from .common import run, private_json
+import urllib.request
 
 
 def parse_model_json(content):
@@ -41,46 +40,55 @@ def parse_model_json(content):
 
 
 def local_backend():
-    path = Path(os.environ.get("OPENCLAW_CONFIG_PATH", str(Path.home() / ".openclaw/openclaw.json")))
-    config = json.loads(path.read_text())
-    providers = config.get("models", {}).get("providers", {})
-    for name, provider in providers.items():
-        url = provider.get("baseUrl", "")
-        parsed = urllib.parse.urlsplit(url)
-        if parsed.scheme != "http" or parsed.hostname not in ("127.0.0.1", "localhost", "::1"):
-            continue
-        models = provider.get("models", [])
-        if models and not provider.get("apiKey"):
-            return name, provider, models[0]["id"]
-        # Loopback endpoints may use a dummy key; do not copy or log credentials.
-        if models and name in ("llama-cpp", "ollama", "lmstudio"):
-            return name, provider, models[0]["id"]
-    raise RuntimeError("No local OpenClaw text-model endpoint configured")
+    path = Path(os.environ.get("CLIAMP_LOCAL_INFERENCE_CONFIG",
+                               str(Path.home() / ".config/local-inference/client.json")))
+    config = json.loads(path.read_text()) if path.exists() else {}
+    url = config.get("base_url", "http://127.0.0.1:38549/v1")
+    parsed = urllib.parse.urlsplit(url)
+    if (parsed.scheme != "http" or parsed.hostname not in ("127.0.0.1", "::1")
+            or parsed.username or parsed.password or parsed.query or parsed.fragment
+            or parsed.path.rstrip("/") != "/v1" or not parsed.port):
+        raise RuntimeError("No local inference endpoint configured; remote endpoints are refused")
+    model = config.get("model", "qwen3.5-9b")
+    if not isinstance(model, str) or not model.strip() or len(model) > 100:
+        raise RuntimeError("No local model configured")
+    return "local-inference", {"baseUrl": url.rstrip("/")}, model
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise RuntimeError("Local inference redirects are refused")
 
 
 def local_json(prompt, timeout=240):
-    """One isolated local-model JSON call, with tools/cloud fallback disabled."""
-    provider_name, provider, model = local_backend()
-    # A pinned, temporary configuration copies only the selected loopback provider.
-    # Exec manages its on-demand localService and cleans up its own state. No
-    # ordinary agent session, channel delivery, tools, plugins, or cloud fallbacks.
-    with tempfile.TemporaryDirectory(prefix="cliamp-openclaw-") as temporary:
-        folder = Path(temporary)
-        config_path, prompt_path = folder / "config.json", folder / "prompt.txt"
-        config = {"models": {"providers": {provider_name: provider}},
-                  "agents": {"defaults": {"model": {
-                      "primary": provider_name + "/" + model, "fallbacks": []}}},
-                  "tools": {"deny": ["*"]}, "plugins": {"enabled": False}}
-        private_json(config_path, config)
-        prompt_path.write_text(prompt)
-        env = dict(os.environ, OPENCLAW_STATE_DIR=str(folder / "state"),
-                   OPENCLAW_AGENT_DIR=str(folder / "auth"))
-        envelope = json.loads(run(["openclaw", "agent", "exec", "--config", str(config_path),
-            "--model", provider_name + "/" + model, "--cwd", str(folder), "--code-mode", "direct",
-            "--thinking", "off", "--timeout", str(timeout), "--message-file", str(prompt_path), "--json"], timeout=timeout+20, env=env))
-    if not envelope.get("ok") or envelope.get("provider") != provider_name:
-        raise RuntimeError("Local OpenClaw discovery failed; no cloud fallback was used")
-    content = envelope.get("final", "")
+    """One local completion. No agent, credentials, tools, history or fallback."""
+    _, provider, model = local_backend()
+    body = json.dumps({"model": model, "messages": [{"role": "user", "content": prompt}],
+                       "tools": [], "tool_choice": "none", "stream": False,
+                       "max_tokens": 4096, "temperature": 0.2, "cache_prompt": False,
+                       "chat_template_kwargs": {"enable_thinking": False}}).encode()
+    if len(body) > 512 * 1024:
+        raise RuntimeError("Local inference input is too large")
+    request = urllib.request.Request(provider["baseUrl"] + "/chat/completions", data=body,
+                                     headers={"Content-Type": "application/json"})
+    # Ignore proxy environment variables and refuse every redirect, including
+    # loopback redirects. No endpoint can send this prompt off the machine.
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
+    with opener.open(request, timeout=timeout) as response:
+        raw = response.read(512 * 1024 + 1)
+    if len(raw) > 512 * 1024:
+        raise RuntimeError("Local inference response is too large")
+    envelope = json.loads(raw)
+    choices = envelope.get("choices", [])
+    if envelope.get("model") != model or not choices:
+        raise RuntimeError("The configured local model was not used; no fallback was used")
+    choice = choices[0]
+    message = choice.get("message", {})
+    if choice.get("finish_reason") != "stop" or message.get("tool_calls") or message.get("function_call"):
+        raise RuntimeError("Local inference returned an incomplete or unexpected response")
+    content = message.get("content", "")
+    if not isinstance(content, str):
+        raise RuntimeError("Local inference returned no text")
     answer = parse_model_json(content)
     return answer, model
 

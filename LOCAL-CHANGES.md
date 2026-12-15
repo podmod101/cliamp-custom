@@ -9,7 +9,7 @@ progress or results, retaining selection and restoring the list after restart
 without playlist/provider/model/capture work. One owner-only saved snapshot is
 kept in the config directory; older legacy worker output can be recovered when
 no snapshot exists. Saved measurements are labeled with their age, not refreshed.
-Local OpenClaw reasoning uses curator intent and stratified playlist samples;
+Local model reasoning uses curator intent and stratified playlist samples;
 CLAP verifies audio. Enter plays and minimizes while searching continues. The
 status line shows AI searching/results ready and Alt+L. On the search screen,
 s explicitly cancels and keeps results; after stopping/finishing, g chooses a

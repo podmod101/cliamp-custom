@@ -44,7 +44,7 @@ These hints contain personal preferences and must stay out of source exports.
 
 The worker aims for twelve usable songs, balancing the ordered opening with
 randomly sampled later pages. Matching metadata is bounded to six pages/300 songs,
-while normal Spotify playback can still load the whole playlist. Your local OpenClaw text model creates concise alternate
+while normal Spotify playback can still load the whole playlist. Your local text model creates concise alternate
 YouTube searches from the selected song/artist names, handling collaborator lists,
 stylized titles and remix names. A bounded feedback pass uses actual unsuccessful
 search results to improve queries. Failed songs are replaced with fresh random
@@ -54,11 +54,13 @@ ambiguous matches are skipped. It captures a 30-second excerpt from each accepte
 recording and computes local CLAP embeddings across up to three 10-second windows.
 Spotify audio/previews are never captured or passed to an AI model.
 
-The CLAP profile is sent to an isolated OpenClaw `agent exec` run using one
-configured loopback model. Its temporary configuration contains only that local
-provider, disables tools and plugins, and supplies no cloud fallbacks. OpenClaw
-manages its existing localService startup/cleanup. Ordinary agent conversations,
-channels, stored credentials, and gateway settings are not changed. The text
+The CLAP profile is sent directly to the independently managed loopback inference
+service. Each request contains one prompt, no conversation history, an empty tool
+list and tool_choice none. The helper cannot execute model tool calls, does not
+read agent credentials or memory, refuses redirects and remote endpoints, ignores
+HTTP proxy settings, and has no cloud fallback. It verifies the response model
+and rejects truncated or tool-bearing responses. systemd owns model startup and
+recovery; neither OpenClaw nor Hermes is needed for music inference. The text
 model receives selected song/artist names for search planning, and audio-derived
 descriptors and independently retrieved YouTube metadata for stream discovery.
 Inference remains local; there is no cloud fallback.
@@ -85,8 +87,8 @@ does not measure subjective taste perfectly.
 
 ## Optional audio runtime setup
 
-This opt-in feature needs Python 3, ffmpeg, yt-dlp, OpenClaw with `agent exec`,
-and a configured local HTTP model provider. The existing source installer does
+This opt-in feature needs Python 3, ffmpeg, yt-dlp,
+and a running local OpenAI-compatible HTTP inference service. The existing source installer does
 not automatically download the audio runtime or model. Run:
 
 ```sh
@@ -114,8 +116,11 @@ and timeouts without exposing signed media URLs. Explicit cancellation or quitti
 terminates worker children; minimizing keeps them running. There is a 15-minute
 matching deadline (20 minutes for deeper search).
 
-`OPENCLAW_CONFIG_PATH` can select a different OpenClaw config. The first configured
-loopback HTTP provider with a model is used; remote providers are never selected.
+`CLIAMP_LOCAL_INFERENCE_CONFIG` can select a client JSON file (default:
+`~/.config/local-inference/client.json`) with `base_url` and `model` fields.
+Without a file, defaults are `http://127.0.0.1:38549/v1` and `qwen3.5-9b`.
+Only numeric loopback HTTP URLs with a port and `/v1` path are accepted; no
+redirect or remote fallback is allowed. No credentials belong in this file.
 `CLIAMP_VIBE_HELPER` can override the helper executable path. Credentials, search
 history, and playlist data must never be copied into the source repository.
 
@@ -134,5 +139,5 @@ matching is a separate manual smoke test. To undo, restore the previous custom
 CLIamp executable and the changed source files from your installation backup.
 Keep existing Spotify credentials, music, history, and customizations. The helper
 and its model/cache directories can be archived separately. Upstream upgrades
-need this feature ported and retested; OpenClaw CLI or model-runtime changes may
+need this feature ported and retested; local inference API or model-runtime changes may
 also require updating the helper.

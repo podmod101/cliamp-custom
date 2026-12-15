@@ -18,7 +18,7 @@ def main():
     args = parser.parse_args()
     prefix, cache = args.prefix.resolve(), args.model_cache.resolve()
     scripts = Path(__file__).resolve().parent
-    for command in ("ffmpeg", "yt-dlp", "openclaw"):
+    for command in ("ffmpeg", "yt-dlp"):
         if not shutil.which(command):
             raise SystemExit(f"Required existing command missing: {command}")
     if prefix.exists():

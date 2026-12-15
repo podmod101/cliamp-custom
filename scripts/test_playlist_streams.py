@@ -1,15 +1,16 @@
 """Offline behavioral tests; no downloads, model weights, or network calls."""
 import json
+import io
 from pathlib import Path
 import random
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import patch, Mock
 import numpy as np
 from cliamp_vibe.engine import sample_songs, rank_streams
 from cliamp_vibe.discovery import song_match, discover, youtube_candidates, candidate_relevant
 from cliamp_vibe.common import public_url
-from cliamp_vibe.local_model import discovery_queries, local_backend
+from cliamp_vibe.local_model import discovery_queries, local_backend, local_json, _NoRedirect
 from cliamp_vibe.audio import validate_text_embeddings
 from cliamp_vibe.preferences import playlist_hint
 
@@ -92,28 +93,49 @@ class VibeTests(unittest.TestCase):
 
     def test_text_run_is_local_tools_disabled_and_has_no_cloud_fallback(self):
         provider = {"baseUrl": "http://127.0.0.1:8000/v1", "models": [{"id": "local"}]}
-
-        def fake_run(args, **kwargs):
-            config = json.loads(Path(args[args.index("--config") + 1]).read_text())
-            self.assertEqual(config["tools"]["deny"], ["*"])
-            self.assertEqual(config["agents"]["defaults"]["model"]["fallbacks"], [])
-            self.assertEqual(list(config["models"]["providers"]), ["llama-cpp"])
-            self.assertIn("OPENCLAW_STATE_DIR", kwargs["env"])
-            return json.dumps({"ok": True, "provider": "llama-cpp", "final": json.dumps({
-                "radio_tags": ["dubstep"], "youtube_queries": ["bass music"], "summary": "deep bass"})})
-
-        with patch("cliamp_vibe.local_model.local_backend", return_value=("llama-cpp", provider, "local")), patch(
-                "cliamp_vibe.local_model.run", side_effect=fake_run):
+        def fake_open(request, **kwargs):
+            body = json.loads(request.data)
+            self.assertEqual(request.full_url, "http://127.0.0.1:8000/v1/chat/completions")
+            self.assertEqual(body["tools"], [])
+            self.assertEqual(body["tool_choice"], "none")
+            self.assertFalse(body["cache_prompt"])
+            self.assertEqual(len(body["messages"]), 1)
+            self.assertEqual(body["messages"][0]["role"], "user")
+            self.assertNotIn("Authorization", request.headers)
+            return io.BytesIO(json.dumps({"model": "local", "choices": [{"finish_reason": "stop", "message": {"content": json.dumps({
+                "radio_tags": ["dubstep"], "youtube_queries": ["bass music"], "summary": "deep bass"})}}]}).encode())
+        opener = Mock()
+        opener.open.side_effect = fake_open
+        with patch("cliamp_vibe.local_model.local_backend", return_value=("local-inference", provider, "local")), patch(
+                "cliamp_vibe.local_model.urllib.request.build_opener", return_value=opener) as build:
             self.assertEqual(discovery_queries([])["model"], "local")
+            opener.open.assert_called_once()
+            self.assertEqual(build.call_args.args[0].proxies, {})
+            self.assertIsInstance(build.call_args.args[1], _NoRedirect)
 
     def test_cloud_only_configuration_fails_instead_of_falling_back(self):
         with tempfile.TemporaryDirectory() as folder:
             config = Path(folder) / "config.json"
-            config.write_text(json.dumps({"models": {"providers": {"cloud": {
-                "baseUrl": "https://cloud.example/v1", "models": [{"id": "remote"}]}}}}))
-            with patch.dict("os.environ", {"OPENCLAW_CONFIG_PATH": str(config)}):
+            config.write_text(json.dumps({"base_url": "https://cloud.example/v1", "model": "remote"}))
+            with patch.dict("os.environ", {"CLIAMP_LOCAL_INFERENCE_CONFIG": str(config)}):
                 with self.assertRaisesRegex(RuntimeError, "No local"):
                     local_backend()
+
+    def test_redirects_are_refused(self):
+        with self.assertRaisesRegex(RuntimeError, "redirects are refused"):
+            _NoRedirect().redirect_request(None, None, 302, "", {}, "https://cloud.example")
+
+    def test_wrong_model_tools_and_truncated_answers_are_refused(self):
+        for model, finish, extra in [("remote", "stop", {}), ("local", "length", {}),
+                                     ("local", "stop", {"tool_calls": [{"name": "exec"}]})]:
+            opener = Mock()
+            opener.open.return_value = io.BytesIO(json.dumps({"model": model, "choices": [{
+                "finish_reason": finish, "message": {"content": "{}", **extra}}]}).encode())
+            with patch("cliamp_vibe.local_model.local_backend", return_value=("local-inference", {"baseUrl": "http://127.0.0.1:8000/v1"}, "local")), patch(
+                    "cliamp_vibe.local_model.urllib.request.build_opener", return_value=opener):
+                with self.assertRaises(RuntimeError):
+                    local_json("synthetic")
+                opener.open.assert_called_once()
 
 
 if __name__ == "__main__":
